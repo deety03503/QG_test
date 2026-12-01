@@ -5,7 +5,7 @@
     "memory_per_class": 0,
     "fixed_memory": false,
     "shuffle": true,
-    "init_cls": 20,
+    "init_cls": 10,
     "increment": 10,
     "model_name": "quan_adapter",
     "backbone_type": "vit_base_patch16_224_in21k_quan_adapter",
@@ -16,7 +16,7 @@
     "seed": [
         1993
     ],
-    "epochs": 20,
+    "epochs": 15,
     "init_lr": 0.05,
     "batch_size": 32,
     "weight_decay": 0.005,
