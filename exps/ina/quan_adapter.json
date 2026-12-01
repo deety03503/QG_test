@@ -9,9 +9,13 @@
     "increment": 20,
     "model_name": "quan_adapter",
     "backbone_type": "vit_base_patch16_224_in21k_quan_adapter",
-    "device": ["0"],
-    "seed": [1993],
-
+    "device": [
+        "0",
+        "1"
+    ],
+    "seed": [
+        1993
+    ],
     "epochs": 20,
     "init_lr": 0.05,
     "batch_size": 32,
@@ -19,14 +23,14 @@
     "min_lr": 0,
     "optimizer": "sgd",
     "scheduler": "cosine",
-    "init_milestones": [10],
+    "init_milestones": [
+        10
+    ],
     "init_lr_decay": 0.1,
-
     "pretrained": true,
     "drop": 0.0,
     "drop_path": 0.0,
     "ffn_num": 64,
-
     "identifier_type": "quantum",
     "svd_dim": 12,
     "n_qubits": 9,
@@ -34,6 +38,5 @@
     "temperature": 1.0,
     "lambda_kd": 1.0,
     "lambda_sparse": 0.05,
-
     "print_forget": true
 }
