@@ -1,4 +1,4 @@
-"""Run sequential CIFAR-100 task training for the QKD reproduction scaffold."""
+"""Run sequential class-incremental training on a supported QKD benchmark."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from torch.utils.data import DataLoader, Subset
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
+from qkd.data import DATASET_CHOICES, load_dataset
 from qkd.data.splits import make_class_order, make_task_class_splits
 from qkd.engine.trainer import IncrementalTrainer
 from qkd.metrics import final_accuracy
@@ -28,9 +29,26 @@ DEFAULT_MODEL_NAME = "vit_base_patch16_224.augreg_in21k"
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--dataset",
+        choices=DATASET_CHOICES,
+        default=os.environ.get("QKD_DATASET", "cifar100").lower(),
+        help="Dataset benchmark to train on.",
+    )
+    parser.add_argument(
         "--data-root",
-        default=os.environ.get("QKD_CIFAR100_ROOT", "/kaggle/input/Cifar_100"),
-        help="Directory containing the extracted cifar-100-python folder.",
+        default=os.environ.get(
+            "QKD_DATA_ROOT",
+            os.environ.get("QKD_CIFAR100_ROOT", "./data"),
+        ),
+        help="Dataset root: CIFAR cache directory or parent of ImageFolder splits.",
+    )
+    parser.add_argument(
+        "--train-dir",
+        help="Optional train split directory (absolute or relative to --data-root).",
+    )
+    parser.add_argument(
+        "--test-dir",
+        help="Optional test split directory (absolute or relative to --data-root).",
     )
     parser.add_argument(
         "--checkpoint-path",
@@ -87,11 +105,15 @@ def set_seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
-def load_cifar100(data_root: str, image_transform: Callable | None = None):
-    from torchvision import datasets, transforms
+def load_cifar100(
+    data_root: str,
+    train_transform: Callable | None = None,
+    test_transform: Callable | None = None,
+):
+    if train_transform is None or test_transform is None:
+        from torchvision import transforms
 
-    if image_transform is None:
-        image_transform = transforms.Compose(
+        default_transform = transforms.Compose(
             [
                 transforms.Resize((224, 224)),
                 transforms.ToTensor(),
@@ -101,47 +123,18 @@ def load_cifar100(data_root: str, image_transform: Callable | None = None):
                 ),
             ]
         )
-    candidates: list[Path] = [Path(data_root).expanduser()]
-    kaggle_input = Path("/kaggle/input")
-    if kaggle_input.is_dir():
-        for mount in kaggle_input.iterdir():
-            if mount.is_dir():
-                candidates.append(mount)
-                candidates.extend(
-                    extracted.parent
-                    for extracted in mount.rglob("cifar-100-python")
-                    if extracted.is_dir()
-                )
+        if train_transform is None:
+            train_transform = default_transform
+        if test_transform is None:
+            test_transform = default_transform
 
-    checked: set[Path] = set()
-    for candidate in candidates:
-        candidate = candidate.resolve()
-        if candidate in checked:
-            continue
-        checked.add(candidate)
-        try:
-            train_dataset = datasets.CIFAR100(
-                root=str(candidate),
-                train=True,
-                download=False,
-                transform=image_transform,
-            )
-            test_dataset = datasets.CIFAR100(
-                root=str(candidate),
-                train=False,
-                download=False,
-                transform=image_transform,
-            )
-            print(f"Using CIFAR-100 from: {candidate}")
-            print(f"Train images: {len(train_dataset):,}; test images: {len(test_dataset):,}")
-            return train_dataset, test_dataset
-        except (OSError, RuntimeError, FileNotFoundError):
-            continue
-
-    raise FileNotFoundError(
-        "Could not find an extracted CIFAR-100 dataset. Set --data-root or "
-        "QKD_CIFAR100_ROOT to its parent directory."
+    loaded = load_dataset(
+        "cifar100",
+        data_root=data_root,
+        train_transform=train_transform,
+        test_transform=test_transform,
     )
+    return loaded.train, loaded.test
 
 
 def create_encoder(args: argparse.Namespace) -> PretrainedViT:
@@ -186,11 +179,22 @@ def run(args: argparse.Namespace) -> None:
     import timm.data
 
     data_config = timm.data.resolve_model_data_config(encoder.backbone)
-    image_transform = timm.data.create_transform(**data_config, is_training=False)
-    train_dataset, test_dataset = load_cifar100(args.data_root, image_transform)
+    train_transform = timm.data.create_transform(**data_config, is_training=True)
+    test_transform = timm.data.create_transform(**data_config, is_training=False)
+    loaded_dataset = load_dataset(
+        args.dataset,
+        data_root=args.data_root,
+        train_transform=train_transform,
+        test_transform=test_transform,
+        train_dir=args.train_dir,
+        test_dir=args.test_dir,
+    )
+    train_dataset, test_dataset = loaded_dataset.train, loaded_dataset.test
     train_indices = range(len(train_dataset))
-    print(f"Training images: {len(train_dataset):,}; test images: {len(test_dataset):,}")
-    class_order = make_class_order(num_classes=100, seed=args.seed)
+    class_order = make_class_order(
+        num_classes=loaded_dataset.num_classes,
+        seed=args.seed,
+    )
     task_classes = make_task_class_splits(
         class_order,
         initial_classes=args.initial_classes,

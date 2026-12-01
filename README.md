@@ -40,11 +40,37 @@ checkpoint is an error; it does not silently fall back to random weights.
 Run the configured CIFAR-100 B0-Inc10 training and test evaluation with:
 
 ```powershell
-python main.py --data-root <cifar-100-root> --pretrained --output-dir outputs/cifar100_b0_inc10
+python main.py --dataset cifar100 --data-root ./data --pretrained --output-dir outputs/cifar100_b0_inc10
 ```
 
-All images from the official CIFAR-100 training split are used for training;
-evaluation uses only the official test split. During each epoch, the progress
+Supported datasets mirror `CVPR26-QKD-main`: `cifar10`, `cifar100`,
+`cifar224` (CIFAR-100 at the ViT input resolution), `imagenet1000`,
+`imagenet100`, `imagenetr`, `imageneta`, `cub`, `objectnet`,
+`omnibenchmark`, and `vtab`. CIFAR datasets are downloaded by torchvision
+into `--data-root` when missing. The other datasets must be available as
+class-folder directories; their default split layouts are:
+
+| Dataset | Train split | Test split |
+| --- | --- | --- |
+| ImageNet-1K | `train` | `val` |
+| ImageNet-100 | `train` | `eval` |
+| ImageNet-R, ImageNet-A, CUB, ObjectNet, OmniBenchmark, VTAB | `train` | `test` |
+
+For folder datasets, `--data-root` is the parent directory containing those
+splits. Override nonstandard directory names with `--train-dir` and
+`--test-dir` (absolute paths or paths relative to `--data-root`). Folder class
+names are aligned to the training split so test labels retain the same class
+IDs. For example:
+
+```powershell
+python main.py --dataset cub --data-root ./datasets/cub --train-dir train --test-dir test --initial-classes 20 --incremental-classes 20 --pretrained
+```
+
+Set `QKD_DATASET` and `QKD_DATA_ROOT` to change the notebook/CLI defaults;
+`QKD_CIFAR100_ROOT` remains supported for existing CIFAR-100 runs. Training
+and test preprocessing are created separately from the selected ViT's timm
+data configuration. Each full official training split is used for training
+and the official test split for evaluation. During each epoch, the progress
 bar displays the running average total training loss and accuracy, accumulated
 from the start of that epoch through the current batch. After each task,
 task-agnostic test accuracy is measured using the same QGTM-weighted adapter
