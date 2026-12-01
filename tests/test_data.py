@@ -1,7 +1,11 @@
 import sys
 from types import SimpleNamespace
 
-from main import load_cifar100
+import numpy as np
+import pytest
+
+from main import build_runtime_config, load_cifar100, load_config
+from qkd.data import DataManager, DummyDataset
 from qkd.data.datasets import load_dataset
 
 
@@ -83,3 +87,72 @@ def test_imagefolder_test_labels_follow_training_class_ids(
     assert loaded.train.targets == [0, 1]
     assert loaded.test.targets == [1]
     assert loaded.test.samples == [("zebra-test.png", 1)]
+
+
+def test_data_manager_shuffles_remaps_and_slices_tasks(monkeypatch, tmp_path) -> None:
+    class FakeCIFAR100:
+        def __init__(self, root: str, train: bool, download: bool) -> None:
+            self.data = np.zeros((8, 32, 32, 3), dtype=np.uint8)
+            self.targets = [0, 1, 2, 3, 0, 1, 2, 3]
+
+    fake_transforms = SimpleNamespace(
+        RandomResizedCrop=lambda *a, **k: ("crop", a, k),
+        RandomHorizontalFlip=lambda *a, **k: ("flip", a, k),
+        Resize=lambda *a, **k: ("resize", a, k),
+        CenterCrop=lambda *a, **k: ("center", a, k),
+        ToTensor=lambda: "totensor",
+        Compose=lambda ops: (lambda img: img),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "torchvision",
+        SimpleNamespace(
+            datasets=SimpleNamespace(CIFAR100=FakeCIFAR100),
+            transforms=fake_transforms,
+        ),
+    )
+
+    dm = DataManager(
+        "cifar224",
+        shuffle=True,
+        seed=1993,
+        init_cls=2,
+        increment=2,
+        args={"data_root": str(tmp_path)},
+    )
+    assert dm.nb_classes == 4
+    assert dm.nb_tasks == 2
+    assert [dm.get_task_size(0), dm.get_task_size(1)] == [2, 2]
+
+    task0_ds = dm.get_dataset(np.arange(0, 2), source="train", mode="train")
+    assert isinstance(task0_ds, DummyDataset)
+    assert len(task0_ds) == 4
+    idx, image, label = task0_ds[0]
+    assert idx == 0
+    assert label in {0, 1}
+
+
+@pytest.mark.parametrize(
+    ("alias", "expected_dataset", "expected_init_cls", "expected_ffn"),
+    [
+        ("cifar", "cifar224", 10, 64),
+        ("cub", "cub", 20, 64),
+        ("ina", "imageneta", 20, 64),
+        ("inr", "imagenetr", 20, 64),
+        ("omni", "omnibenchmark", 30, 16),
+        ("vtab", "vtab", 10, 16),
+    ],
+)
+def test_load_config_resolves_all_exps(
+    alias: str,
+    expected_dataset: str,
+    expected_init_cls: int,
+    expected_ffn: int,
+) -> None:
+    cfg = load_config(alias)
+    assert cfg["dataset"] == expected_dataset
+    assert cfg["init_cls"] == expected_init_cls
+    assert cfg["ffn_num"] == expected_ffn
+
+    runtime_cfg = build_runtime_config(alias)
+    assert runtime_cfg["dataset"] == expected_dataset

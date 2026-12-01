@@ -67,7 +67,23 @@ def test_later_task_preserves_old_classifier_rows_and_adapters(
 
     monkeypatch.setattr(trainer, "_expand_classifier", capture_expanded_rows)
 
-    trainer.fit_task(1, _loader([2, 3, 2, 3]), [2, 3], epochs=1, learning_rate=0.05)
+    indexed_batch = DataLoader(
+        TensorDataset(
+            torch.arange(4),
+            torch.tensor([[0.0, 1.0], [1.0, 0.0], [0.0, 1.0], [1.0, 0.0]]),
+            torch.tensor([2, 3, 2, 3], dtype=torch.long),
+        ),
+        batch_size=4,
+        shuffle=False,
+    )
+    trainer.fit_task(
+        1,
+        indexed_batch,
+        [2, 3],
+        epochs=1,
+        learning_rate=0.05,
+        weight_decay=0.005,
+    )
 
     assert trainer.classifier is not None
     assert len(new_classifier_weight) == 1

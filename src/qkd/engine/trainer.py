@@ -1,6 +1,7 @@
 """Task-by-task training and task-agnostic inference for QKD."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from typing import Any
 
 import torch
 from torch import Tensor, nn
@@ -61,6 +62,77 @@ class IncrementalTrainer:
     def _base_encoder(self) -> nn.Module:
         return self.encoder.module if isinstance(self.encoder, nn.DataParallel) else self.encoder
 
+    @staticmethod
+    def _unpack_batch(batch: Any) -> tuple[Tensor, Tensor]:
+        """Support both ``(images, labels)`` and DataManager's ``(idx, images, labels)``."""
+        if isinstance(batch, (tuple, list)):
+            if len(batch) == 2:
+                images, labels = batch
+                return images, labels
+            if len(batch) == 3:
+                _, images, labels = batch
+                return images, labels
+        raise ValueError(
+            "Expected data loader batch to be (images, labels) or (indices, images, labels)"
+        )
+
+    def _build_optimizer(
+        self,
+        parameters: list[nn.Parameter],
+        optimizer_name: str,
+        learning_rate: float,
+        weight_decay: float,
+    ) -> torch.optim.Optimizer:
+        opt = optimizer_name.lower()
+        if opt == "sgd":
+            return torch.optim.SGD(
+                parameters,
+                lr=learning_rate,
+                momentum=0.9,
+                weight_decay=weight_decay,
+            )
+        if opt == "adam":
+            return torch.optim.Adam(
+                parameters,
+                lr=learning_rate,
+                weight_decay=weight_decay,
+            )
+        if opt == "adamw":
+            return torch.optim.AdamW(
+                parameters,
+                lr=learning_rate,
+                weight_decay=weight_decay,
+            )
+        raise ValueError(f"Unsupported optimizer {optimizer_name!r}; choose from sgd, adam, adamw")
+
+    def _build_scheduler(
+        self,
+        optimizer: torch.optim.Optimizer,
+        scheduler_name: str,
+        epochs: int,
+        min_lr: float,
+        milestones: Sequence[int],
+        lr_decay: float,
+    ) -> torch.optim.lr_scheduler.LRScheduler | None:
+        sched = scheduler_name.lower()
+        if sched == "cosine":
+            return torch.optim.lr_scheduler.CosineAnnealingLR(
+                optimizer,
+                T_max=epochs,
+                eta_min=min_lr,
+            )
+        if sched == "steplr":
+            return torch.optim.lr_scheduler.MultiStepLR(
+                optimizer,
+                milestones=list(milestones),
+                gamma=lr_decay,
+            )
+        if sched == "constant":
+            return None
+        raise ValueError(
+            f"Unsupported scheduler {scheduler_name!r}; choose from cosine, steplr, constant"
+        )
+
     def fit_task(
         self,
         task_id: int,
@@ -68,12 +140,20 @@ class IncrementalTrainer:
         seen_classes: Iterable[int],
         epochs: int = 20,
         learning_rate: float = 0.05,
+        weight_decay: float = 0.0,
+        min_lr: float = 0.0,
+        optimizer_name: str = "sgd",
+        scheduler_name: str = "cosine",
+        milestones: Sequence[int] = (10,),
+        lr_decay: float = 0.1,
     ) -> list[float]:
         """Train the next adapter with CE, QKD, and entropy-based gate sparsity."""
         if task_id != len(self.task_class_ids):
             raise ValueError("tasks must be trained sequentially starting at task 0")
         if epochs <= 0 or learning_rate <= 0:
             raise ValueError("epochs and learning_rate must be positive")
+        if weight_decay < 0 or min_lr < 0:
+            raise ValueError("weight_decay and min_lr must be non-negative")
 
         class_ids = [int(class_id) for class_id in seen_classes]
         if not class_ids or len(set(class_ids)) != len(class_ids):
@@ -106,8 +186,20 @@ class IncrementalTrainer:
         ]
         trainable_parameters.extend(self.classifier.parameters())
         trainable_parameters.extend(self.qgtm.parameters())
-        optimizer = torch.optim.SGD(trainable_parameters, lr=learning_rate, momentum=0.9)
-        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
+        optimizer = self._build_optimizer(
+            trainable_parameters,
+            optimizer_name=optimizer_name,
+            learning_rate=learning_rate,
+            weight_decay=weight_decay,
+        )
+        scheduler = self._build_scheduler(
+            optimizer,
+            scheduler_name=scheduler_name,
+            epochs=epochs,
+            min_lr=min_lr,
+            milestones=milestones,
+            lr_decay=lr_decay,
+        )
         if hasattr(torch, "amp") and hasattr(torch.amp, "GradScaler"):
             scaler = torch.amp.GradScaler("cuda", enabled=self.use_grad_scaler)
         else:
@@ -122,6 +214,17 @@ class IncrementalTrainer:
         previous_column_indices = torch.tensor(
             previous_classes,
             device=self.device,
+            dtype=torch.long,
+        )
+        frozen_prev_weight = (
+            self.classifier.weight.detach()[previous_column_indices].clone()
+            if previous_classes
+            else None
+        )
+        frozen_prev_bias = (
+            self.classifier.bias.detach()[previous_column_indices].clone()
+            if previous_classes
+            else None
         )
         target_lookup = torch.full(
             (max(all_seen_classes) + 1,),
@@ -146,7 +249,8 @@ class IncrementalTrainer:
                 desc=f"Task {task_id + 1} | Epoch {epoch + 1}/{epochs}",
                 unit="batch",
             )
-            for batch_index, (images, labels) in enumerate(progress):
+            for batch_index, batch in enumerate(progress):
+                images, labels = self._unpack_batch(batch)
                 images = images.to(self.device, non_blocking=True)
                 labels = labels.to(self.device, dtype=torch.long, non_blocking=True)
                 if not torch.isfinite(images).all():
@@ -233,6 +337,10 @@ class IncrementalTrainer:
                     )
                 scaler.step(optimizer)
                 scaler.update()
+                if frozen_prev_weight is not None and frozen_prev_bias is not None:
+                    with torch.no_grad():
+                        self.classifier.weight[previous_column_indices] = frozen_prev_weight
+                        self.classifier.bias[previous_column_indices] = frozen_prev_bias
                 if not scaler.is_enabled() and any(
                     not torch.isfinite(parameter).all()
                     for parameter in trainable_parameters
@@ -245,7 +353,8 @@ class IncrementalTrainer:
             if sample_count == 0:
                 raise ValueError("train_loader must contain at least one batch")
             epoch_losses.append(total_loss / sample_count)
-            scheduler.step()
+            if scheduler is not None:
+                scheduler.step()
 
         for routed_mlp in encoder._routed_mlps:
             routed_mlp.adapters[-1].requires_grad_(False)
@@ -267,7 +376,7 @@ class IncrementalTrainer:
 
     @torch.no_grad()
     def predict(self, images: Tensor) -> Tensor:
-        """Predict original class IDs using QGTM-weighted adapter fusion."""
+        """Predict class IDs using QGTM-weighted adapter fusion."""
         if self.classifier is None or not self.task_representations:
             raise RuntimeError("fit at least one task before inference")
         images = images.to(self.device, non_blocking=True)
@@ -291,7 +400,8 @@ class IncrementalTrainer:
             self.classifier.eval()
         correct = 0
         total = 0
-        for images, labels in data_loader:
+        for batch in data_loader:
+            images, labels = self._unpack_batch(batch)
             predictions = self.predict(images)
             labels = labels.to(self.device, dtype=torch.long, non_blocking=True)
             correct += (predictions == labels).sum().item()

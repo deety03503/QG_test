@@ -37,18 +37,24 @@ Without a checkpoint or `--pretrained`, the backbone is randomly initialized
 and then frozen, which is not paper-comparable. A configured but missing local
 checkpoint is an error; it does not silently fall back to random weights.
 
-Run the configured CIFAR-100 B0-Inc10 training and test evaluation with:
+Run an experiment directly using an `exps` JSON configuration (matching `CVPR26-QKD-main`):
 
 ```powershell
-python main.py --dataset cifar100 --data-root ./data --pretrained --output-dir outputs/cifar100_b0_inc10
+python main.py --config ./exps/cifar/quan_adapter.json
+python main.py --config ./exps/ina/quan_adapter.json --data-root ./datasets/imagenet-a
 ```
 
-Supported datasets mirror `CVPR26-QKD-main`: `cifar10`, `cifar100`,
-`cifar224` (CIFAR-100 at the ViT input resolution), `imagenet1000`,
+Or pass a shorthand dataset name (`cifar`, `cub`, `ina`, `inr`, `omni`, `vtab`):
+
+```powershell
+python main.py --config ina
+```
+
+Supported datasets mirror `CVPR26-QKD-main` via `DataManager` and `iData`: `cifar10`, `cifar100`,
+`cifar224` (CIFAR-100 at the ViT 224x224 input resolution), `imagenet1000`,
 `imagenet100`, `imagenetr`, `imageneta`, `cub`, `objectnet`,
 `omnibenchmark`, and `vtab`. CIFAR datasets are downloaded by torchvision
-into `--data-root` when missing. The other datasets must be available as
-class-folder directories; their default split layouts are:
+when missing. The other datasets use `ImageFolder` class directories; their default split layouts are:
 
 | Dataset | Train split | Test split |
 | --- | --- | --- |
