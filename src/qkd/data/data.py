@@ -149,6 +149,18 @@ def _resolve_folder_splits(
         if kaggle_found is not None:
             return kaggle_found
 
+        if cfg.get("download") and not cfg.get("_resolving_after_download"):
+            from qkd.data.download import ensure_dataset
+
+            dl_cfg = dict(cfg)
+            dl_cfg["dataset"] = dataset_label
+            dl_cfg["download"] = False
+            dl_cfg["_resolving_after_download"] = True
+            resolved_root = ensure_dataset(dl_cfg, download_root=root)
+            found = _check_split_pair(resolved_root, train_override, test_override, default_splits, alt_test_splits)
+            if found is not None:
+                return found
+
         expected_train = Path(train_override) if train_override else root / default_splits[0]
         expected_test = Path(test_override) if test_override else root / default_splits[1]
         raise FileNotFoundError(
@@ -168,6 +180,18 @@ def _resolve_folder_splits(
     kaggle_found = _scan_kaggle_input(subdirs, train_override, test_override, default_splits, alt_test_splits)
     if kaggle_found is not None:
         return kaggle_found
+
+    if cfg.get("download") and not cfg.get("_resolving_after_download"):
+        from qkd.data.download import ensure_dataset
+
+        dl_cfg = dict(cfg)
+        dl_cfg["dataset"] = dataset_label
+        dl_cfg["download"] = False
+        dl_cfg["_resolving_after_download"] = True
+        resolved_root = ensure_dataset(dl_cfg)
+        found = _check_split_pair(resolved_root, train_override, test_override, default_splits, alt_test_splits)
+        if found is not None:
+            return found
 
     default_base = Path("/datasets") / subdirs[0]
     raise FileNotFoundError(
@@ -480,7 +504,7 @@ class iImageNetA(iData):
         train_dir, test_dir = _resolve_folder_splits(
             "imageneta",
             self.args,
-            subdirs=("imagenet-a", "imageneta"),
+            subdirs=("imagenet-a", "imageneta", "ina"),
             default_splits=("train", "test"),
         )
         self.train_data, self.train_targets, self.test_data, self.test_targets = _load_imagefolder_splits(

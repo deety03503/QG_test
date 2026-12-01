@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from main import build_runtime_config, load_cifar100, load_config
-from qkd.data import DataManager, DummyDataset
+from main import build_runtime_config, ensure_dataset, load_cifar100, load_config
+from qkd.data import DataManager, DummyDataset, OFFICIAL_DATASET_SOURCES
 from qkd.data.datasets import load_dataset
 
 
@@ -156,3 +156,50 @@ def test_load_config_resolves_all_exps(
 
     runtime_cfg = build_runtime_config(alias)
     assert runtime_cfg["dataset"] == expected_dataset
+
+
+def test_ensure_dataset_extracts_wrapped_and_root_split_archives(
+    monkeypatch, tmp_path
+) -> None:
+    import zipfile
+    import qkd.data.download as dl_mod
+
+    def fake_download(source, dest_path):
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(dest_path, "w") as zf:
+            if source.dataset == "imagenetr":
+                # Flat root layout matching official imagenet-r.zip
+                zf.writestr("README.txt", "imagenet-r")
+                zf.writestr("train/cls0/a.jpg", b"img")
+                zf.writestr("test/cls0/b.jpg", b"img")
+            else:
+                # Wrapped subdir layout matching official ina.zip / cub.zip / vtab.zip
+                zf.writestr(f"{source.canonical_subdir}/train/cls0/a.jpg", b"img")
+                zf.writestr(f"{source.canonical_subdir}/test/cls0/b.jpg", b"img")
+        return dest_path
+
+    monkeypatch.setattr(dl_mod, "_download_official_archive", fake_download)
+
+    cfg_inr = load_config("inr")
+    resolved_inr = ensure_dataset(cfg_inr, download_root=tmp_path / "dl_inr")
+    assert resolved_inr == tmp_path / "dl_inr" / "imagenet-r"
+    assert (resolved_inr / "train" / "cls0").is_dir()
+    assert (resolved_inr / "test" / "cls0").is_dir()
+    assert cfg_inr["data_root"] == str(resolved_inr)
+    assert not (tmp_path / "dl_inr" / "imagenet-r.zip").exists()
+
+    cfg_ina = load_config("ina")
+    resolved_ina = ensure_dataset(cfg_ina, download_root=tmp_path / "dl_ina")
+    assert resolved_ina == tmp_path / "dl_ina" / "imagenet-a"
+    assert (resolved_ina / "train" / "cls0").is_dir()
+    assert (resolved_ina / "test" / "cls0").is_dir()
+    assert cfg_ina["data_root"] == str(resolved_ina)
+    assert set(OFFICIAL_DATASET_SOURCES) == {
+        "cub",
+        "imagenetr",
+        "imageneta",
+        "omnibenchmark",
+        "vtab",
+        "objectnet",
+    }
+

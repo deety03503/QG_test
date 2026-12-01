@@ -1,4 +1,4 @@
-"""Dataset managers, iData benchmarks, and class-incremental task construction."""
+"""Dataset managers, official benchmark downloaders, and iData benchmarks."""
 
 from qkd.data.data import (
     CUB,
@@ -19,6 +19,7 @@ from qkd.data.data import (
 )
 from qkd.data.data_manager import DataManager, DummyDataset, pil_loader
 from qkd.data.datasets import DatasetBundle, load_dataset
+from qkd.data.download import OFFICIAL_DATASET_SOURCES, OfficialDatasetSource, ensure_dataset
 
 __all__ = [
     "CUB",
@@ -26,8 +27,11 @@ __all__ = [
     "DataManager",
     "DatasetBundle",
     "DummyDataset",
+    "OFFICIAL_DATASET_SOURCES",
+    "OfficialDatasetSource",
     "build_transform",
     "build_transform_coda_prompt",
+    "ensure_dataset",
     "iCIFAR10",
     "iCIFAR100",
     "iCIFAR224",

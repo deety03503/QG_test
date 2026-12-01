@@ -20,7 +20,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 if str(PROJECT_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from qkd.data import DATASET_CHOICES, DataManager, load_dataset
+from qkd.data import DATASET_CHOICES, DataManager, ensure_dataset, load_dataset
 from qkd.engine.trainer import IncrementalTrainer
 from qkd.metrics import average_incremental_accuracy, final_accuracy
 from qkd.models.vit import PretrainedViT
@@ -223,6 +223,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--test-dir",
         default=None,
         help="Optional test split directory (absolute or relative to --data-root).",
+    )
+    parser.add_argument(
+        "--download",
+        action="store_true",
+        default=None,
+        help="Automatically download missing benchmark datasets from official LAMDA-PILOT sources.",
     )
     parser.add_argument(
         "--checkpoint-path",

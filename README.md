@@ -44,10 +44,10 @@ python main.py --config ./exps/cifar/quan_adapter.json
 python main.py --config ./exps/ina/quan_adapter.json --data-root ./datasets/imagenet-a
 ```
 
-Or pass a shorthand dataset name (`cifar`, `cub`, `ina`, `inr`, `omni`, `vtab`):
+Or pass a shorthand dataset name (`cifar`, `cub`, `ina`, `inr`, `omni`, `vtab`) and `--download` to automatically download missing datasets from the official LAMDA-PILOT / RevisitingCIL Google Drive & OneDrive mirrors:
 
 ```powershell
-python main.py --config ina
+python main.py --config ina --download
 ```
 
 Supported datasets mirror `CVPR26-QKD-main` via `DataManager` and `iData`: `cifar10`, `cifar100`,
